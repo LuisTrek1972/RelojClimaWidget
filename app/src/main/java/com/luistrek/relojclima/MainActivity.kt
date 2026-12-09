@@ -6,15 +6,14 @@ import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.view.Gravity
-import android.view.View
 import android.widget.*
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
 
@@ -29,11 +28,22 @@ class MainActivity : AppCompatActivity() {
             AppWidgetManager.INVALID_APPWIDGET_ID
         ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
 
-        ActivityCompat.requestPermissions(
-            this,
-            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
-            101
-        )
+        val hasFine = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(
+            this, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasFine && !hasCoarse) {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+                101
+            )
+        } else {
+            ClockWeatherWidget.fetchWeatherAndUpdate(this)
+        }
 
         val prefs = getSharedPreferences("RelojClimaPrefs", Context.MODE_PRIVATE)
 
@@ -44,7 +54,6 @@ class MainActivity : AppCompatActivity() {
         }
         scroll.addView(root)
 
-        // Vista previa en vivo
         val previewFrame = FrameLayout(this).apply {
             setBackgroundColor(Color.parseColor("#2B3A4A"))
             setPadding(24, 24, 24, 24)
@@ -62,7 +71,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 32, 0, 8)
         }
         val heightSeek = SeekBar(this).apply {
-            max = 45 // 50% a 95%
+            max = 45
             progress = prefs.getInt("heightRatio", 82) - 50
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
@@ -85,7 +94,7 @@ class MainActivity : AppCompatActivity() {
         }
         val marginSeek = SeekBar(this).apply {
             max = 32
-            progress = prefs.getInt("sideMargin", 16)
+            progress = (prefs.getInt("sideMargin", 16) - 4).coerceIn(0, 32)
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
                     val dp = p + 4
@@ -160,8 +169,19 @@ class MainActivity : AppCompatActivity() {
         root.addView(saveBtn, params)
 
         setContentView(scroll)
-        ClockWeatherWidget.fetchWeatherAndUpdate(this)
         refreshPreview()
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == 101 && grantResults.any { it == PackageManager.PERMISSION_GRANTED }) {
+            ClockWeatherWidget.fetchWeatherAndUpdate(this)
+            refreshPreview()
+        }
     }
 
     private fun refreshPreview() {
