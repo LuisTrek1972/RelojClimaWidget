@@ -14,7 +14,9 @@ import android.location.Geocoder
 import android.os.Bundle
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
+import com.google.android.gms.location.CancellationTokenSource
 import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -100,7 +102,6 @@ class ClockWeatherWidget : AppWidgetProvider() {
             val views = RemoteViews(context.packageName, R.layout.widget_clock_weather)
             views.setImageViewBitmap(R.id.widget_canvas, bitmap)
 
-            // Al pulsar en el widget se abren los ajustes y actualiza el clima
             val configIntent = Intent(context, MainActivity::class.java).apply {
                 putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
             }
@@ -118,7 +119,7 @@ class ClockWeatherWidget : AppWidgetProvider() {
             val borderColor = prefs.getInt("borderColor", Color.WHITE)
             val timeColor = prefs.getInt("timeColor", Color.WHITE)
             val weatherColor = prefs.getInt("weatherColor", Color.WHITE)
-            val heightRatio = prefs.getInt("heightRatio", 82) / 100f // 0.50 .. 0.95
+            val heightRatio = prefs.getInt("heightRatio", 82) / 100f
             val sideMarginDp = prefs.getInt("sideMargin", 16).toFloat()
 
             val tempText = prefs.getString("lastTemp", "--°") ?: "--°"
@@ -165,7 +166,6 @@ class ClockWeatherWidget : AppWidgetProvider() {
             val bounds = Rect()
             timePaint.getTextBounds(timeStr, 0, timeStr.length, bounds)
 
-            // Ajustar altura exacta y comprimir/adaptar ancho para mantener margen lateral
             val scaleY = targetTimeH / bounds.height().coerceAtLeast(1)
             timePaint.textSize = 100f * scaleY
             timePaint.getTextBounds(timeStr, 0, timeStr.length, bounds)
@@ -179,9 +179,7 @@ class ClockWeatherWidget : AppWidgetProvider() {
 
             // 4. Bloque derecho justificado a la derecha (Fecha + Icono + Temperatura + Ciudad)
             val rightEdge = w - padSide
-            val rightAreaW = (rightEdge - dividerX - padSide * 0.8f).coerceAtLeast(60f)
 
-            // Fecha arriba a la derecha ("Martes 23")
             val rawDate = SimpleDateFormat("EEEE d", Locale("es", "ES")).format(now)
             val dateStr = rawDate.replaceFirstChar { it.uppercase() }
             val datePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -190,10 +188,8 @@ class ClockWeatherWidget : AppWidgetProvider() {
                 textAlign = Paint.Align.RIGHT
                 textSize = (h * 0.15f).coerceIn(13f * density, 22f * density)
             }
-            val dateY = h * 0.28f
-            canvas.drawText(dateStr, rightEdge, dateY, datePaint)
+            canvas.drawText(dateStr, rightEdge, h * 0.28f, datePaint)
 
-            // Temperatura grande debajo a la derecha
             val tempPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = weatherColor
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -203,7 +199,6 @@ class ClockWeatherWidget : AppWidgetProvider() {
             val tempY = h * 0.62f
             canvas.drawText(tempText, rightEdge, tempY, tempPaint)
 
-            // Ciudad debajo de la temperatura
             val cityPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = weatherColor
                 alpha = 210
@@ -212,7 +207,6 @@ class ClockWeatherWidget : AppWidgetProvider() {
             }
             canvas.drawText(cityText, rightEdge, h * 0.80f, cityPaint)
 
-            // Icono meteorológico a la izquierda de la temperatura
             val tempWidth = tempPaint.measureText(tempText)
             val iconRadius = (h * 0.14f).coerceIn(12f * density, 24f * density)
             val iconCenterX = (rightEdge - tempWidth - iconRadius * 1.5f)
@@ -228,24 +222,20 @@ class ClockWeatherWidget : AppWidgetProvider() {
         ) {
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
             when {
-                // Despejado (Sol)
                 code == 0 -> {
                     p.style = Paint.Style.FILL
                     p.color = Color.parseColor("#FFC107")
                     canvas.drawCircle(cx, cy, r * 0.85f, p)
                 }
-                // Parcialmente nublado (Sol + Nube)
                 code in 1..2 -> {
                     p.style = Paint.Style.FILL
                     p.color = Color.parseColor("#FFC107")
                     canvas.drawCircle(cx + r * 0.35f, cy - r * 0.3f, r * 0.55f, p)
                     drawCloud(canvas, cx - r * 0.1f, cy + r * 0.15f, r * 0.85f, tintColor)
                 }
-                // Nublado / Niebla
                 code in 3..48 -> {
                     drawCloud(canvas, cx, cy, r * 0.95f, tintColor)
                 }
-                // Lluvia / Llovizna / Nieve
                 code in 51..86 -> {
                     drawCloud(canvas, cx, cy - r * 0.15f, r * 0.85f, tintColor)
                     p.color = Color.parseColor("#4FC3F7")
@@ -255,7 +245,6 @@ class ClockWeatherWidget : AppWidgetProvider() {
                     canvas.drawLine(cx, cy + r * 0.45f, cx - r * 0.15f, cy + r * 0.85f, p)
                     canvas.drawLine(cx + r * 0.35f, cy + r * 0.45f, cx + r * 0.2f, cy + r * 0.85f, p)
                 }
-                // Tormenta / Rayos
                 code >= 95 -> {
                     drawCloud(canvas, cx, cy - r * 0.15f, r * 0.85f, tintColor)
                     p.style = Paint.Style.FILL
@@ -286,48 +275,100 @@ class ClockWeatherWidget : AppWidgetProvider() {
         }
 
         fun fetchWeatherAndUpdate(context: Context) {
-            val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-            val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-            if (!hasFine && !hasCoarse) return
+            val hasFine = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_FINE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            val hasCoarse = ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_COARSE_LOCATION
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!hasFine && !hasCoarse) {
+                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                    .putString("lastCity", "Sin permiso GPS")
+                    .apply()
+                refreshAllWidgets(context)
+                return
+            }
 
             val fusedClient = LocationServices.getFusedLocationProviderClient(context)
-            fusedClient.lastLocation.addOnSuccessListener { location ->
-                if (location != null) {
-                    thread {
-                        try {
-                            val urlStr = "https://api.open-meteo.com/v1/forecast?latitude=${location.latitude}&longitude=${location.longitude}¤t=temperature_2m,weather_code"
-                            val conn = URL(urlStr).openConnection() as HttpURLConnection
-                            conn.connectTimeout = 5000
-                            conn.readTimeout = 5000
-                            val body = conn.inputStream.bufferedReader().readText()
-                            val current = JSONObject(body).getJSONObject("current")
-                            val temp = current.getDouble("temperature_2m").roundToInt()
-                            val code = current.getInt("weather_code")
+            val cts = CancellationTokenSource()
 
-                            var city = "Actual"
-                            try {
-                                @Suppress("DEPRECATION")
-                                val addresses = Geocoder(context, Locale("es", "ES"))
-                                    .getFromLocation(location.latitude, location.longitude, 1)
-                                if (!addresses.isNullOrEmpty()) {
-                                    city = addresses[0].locality ?: addresses[0].subAdminArea ?: "Actual"
-                                }
-                            } catch (_: Exception) {}
+            val priority = if (hasFine) {
+                Priority.PRIORITY_BALANCED_POWER_ACCURACY
+            } else {
+                Priority.PRIORITY_LOW_POWER
+            }
 
-                            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
-                                .putString("lastTemp", "${temp}°")
-                                .putInt("lastWeatherCode", code)
-                                .putString("lastCity", city)
-                                .apply()
-
-                            val manager = AppWidgetManager.getInstance(context)
-                            val ids = manager.getAppWidgetIds(ComponentName(context, ClockWeatherWidget::class.java))
-                            for (id in ids) {
-                                updateWidget(context, manager, id)
+            fusedClient.getCurrentLocation(priority, cts.token)
+                .addOnSuccessListener { currentLoc ->
+                    if (currentLoc != null) {
+                        processLocation(context, currentLoc.latitude, currentLoc.longitude)
+                    } else {
+                        fusedClient.lastLocation.addOnSuccessListener { lastLoc ->
+                            if (lastLoc != null) {
+                                processLocation(context, lastLoc.latitude, lastLoc.longitude)
+                            } else {
+                                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                                    .putString("lastCity", "GPS sin señal")
+                                    .apply()
+                                refreshAllWidgets(context)
                             }
-                        } catch (_: Exception) {}
+                        }
                     }
                 }
+                .addOnFailureListener {
+                    fusedClient.lastLocation.addOnSuccessListener { lastLoc ->
+                        if (lastLoc != null) {
+                            processLocation(context, lastLoc.latitude, lastLoc.longitude)
+                        }
+                    }
+                }
+        }
+
+        private fun processLocation(context: Context, lat: Double, lon: Double) {
+            thread {
+                try {
+                    val urlStr =
+                        "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon¤t=temperature_2m,weather_code"
+                    val conn = URL(urlStr).openConnection() as HttpURLConnection
+                    conn.connectTimeout = 7000
+                    conn.readTimeout = 7000
+                    val body = conn.inputStream.bufferedReader().readText()
+                    val current = JSONObject(body).getJSONObject("current")
+                    val temp = current.getDouble("temperature_2m").roundToInt()
+                    val code = current.getInt("weather_code")
+
+                    var city = String.format(Locale.US, "%.2f, %.2f", lat, lon)
+                    try {
+                        @Suppress("DEPRECATION")
+                        val addresses = Geocoder(context, Locale("es", "ES"))
+                            .getFromLocation(lat, lon, 1)
+                        if (!addresses.isNullOrEmpty()) {
+                            val addr = addresses[0]
+                            city = addr.locality
+                                ?: addr.subAdminArea
+                                ?: addr.adminArea
+                                ?: city
+                        }
+                    } catch (_: Exception) {
+                    }
+
+                    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                        .putString("lastTemp", "${temp}°")
+                        .putInt("lastWeatherCode", code)
+                        .putString("lastCity", city)
+                        .apply()
+
+                    refreshAllWidgets(context)
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        private fun refreshAllWidgets(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, ClockWeatherWidget::class.java))
+            for (id in ids) {
+                updateWidget(context, manager, id)
             }
         }
     }
