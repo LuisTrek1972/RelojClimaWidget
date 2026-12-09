@@ -11,6 +11,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.*
 import android.location.Geocoder
+import android.location.Location
+import android.location.LocationManager
 import android.os.Bundle
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
@@ -274,6 +276,30 @@ class ClockWeatherWidget : AppWidgetProvider() {
             canvas.drawRect(cx - r * 0.35f, cy + r * 0.1f, cx + r * 0.35f, cy + r * 0.52f, p)
         }
 
+        private fun getSystemFallbackLocation(context: Context): Location? {
+            return try {
+                val lm = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+                val providers = listOf(
+                    LocationManager.NETWORK_PROVIDER,
+                    LocationManager.GPS_PROVIDER,
+                    LocationManager.PASSIVE_PROVIDER
+                )
+                var best: Location? = null
+                for (provider in providers) {
+                    if (lm.isProviderEnabled(provider) || provider == LocationManager.PASSIVE_PROVIDER) {
+                        @Suppress("MissingPermission")
+                        val loc = lm.getLastKnownLocation(provider)
+                        if (loc != null && (best == null || loc.time > best.time)) {
+                            best = loc
+                        }
+                    }
+                }
+                best
+            } catch (_: Exception) {
+                null
+            }
+        }
+
         fun fetchWeatherAndUpdate(context: Context) {
             val hasFine = ContextCompat.checkSelfPermission(
                 context, Manifest.permission.ACCESS_FINE_LOCATION
@@ -281,6 +307,7 @@ class ClockWeatherWidget : AppWidgetProvider() {
             val hasCoarse = ContextCompat.checkSelfPermission(
                 context, Manifest.permission.ACCESS_COARSE_LOCATION
             ) == PackageManager.PERMISSION_GRANTED
+
             if (!hasFine && !hasCoarse) {
                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                     .putString("lastCity", "Sin permiso GPS")
@@ -291,7 +318,6 @@ class ClockWeatherWidget : AppWidgetProvider() {
 
             val fusedClient = LocationServices.getFusedLocationProviderClient(context)
             val cts = CancellationTokenSource()
-
             val priority = if (hasFine) {
                 Priority.PRIORITY_BALANCED_POWER_ACCURACY
             } else {
@@ -304,8 +330,19 @@ class ClockWeatherWidget : AppWidgetProvider() {
                         processLocation(context, currentLoc.latitude, currentLoc.longitude)
                     } else {
                         fusedClient.lastLocation.addOnSuccessListener { lastLoc ->
-                            if (lastLoc != null) {
-                                processLocation(context, lastLoc.latitude, lastLoc.longitude)
+                            val fallback = lastLoc ?: getSystemFallbackLocation(context)
+                            if (fallback != null) {
+                                processLocation(context, fallback.latitude, fallback.longitude)
+                            } else {
+                                context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                                    .putString("lastCity", "GPS sin señal")
+                                    .apply()
+                                refreshAllWidgets(context)
+                            }
+                        }.addOnFailureListener {
+                            val fallback = getSystemFallbackLocation(context)
+                            if (fallback != null) {
+                                processLocation(context, fallback.latitude, fallback.longitude)
                             } else {
                                 context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
                                     .putString("lastCity", "GPS sin señal")
@@ -317,8 +354,14 @@ class ClockWeatherWidget : AppWidgetProvider() {
                 }
                 .addOnFailureListener {
                     fusedClient.lastLocation.addOnSuccessListener { lastLoc ->
-                        if (lastLoc != null) {
-                            processLocation(context, lastLoc.latitude, lastLoc.longitude)
+                        val fallback = lastLoc ?: getSystemFallbackLocation(context)
+                        if (fallback != null) {
+                            processLocation(context, fallback.latitude, fallback.longitude)
+                        } else {
+                            context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+                                .putString("lastCity", "GPS sin señal")
+                                .apply()
+                            refreshAllWidgets(context)
                         }
                     }
                 }
