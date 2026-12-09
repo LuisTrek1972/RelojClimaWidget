@@ -14,9 +14,9 @@ import android.location.Geocoder
 import android.os.Bundle
 import android.widget.RemoteViews
 import androidx.core.content.ContextCompat
-import com.google.android.gms.location.CancellationTokenSource
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.google.android.gms.tasks.CancellationTokenSource
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
